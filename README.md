@@ -107,6 +107,23 @@ Each of these throws a `LedgerError` with a `code`, rather than picking a plausi
 | `incompleteSession` | `finalText()` while the session still has holes |
 | `invalidEvent` | an event off the wire that does not have the required shape |
 
+## Feeding real provider streams
+
+Two adapters turn provider stream events into the events above. Each is stateful, one per stream, and `push()` returns zero or more events to apply.
+
+```ts
+import { AnthropicStreamAdapter, OpenAIResponsesAdapter, StreamResumeLedger } from 'stream-resume-ledger';
+
+const ledger = new StreamResumeLedger();
+const adapter = new OpenAIResponsesAdapter();      // or new AnthropicStreamAdapter()
+for await (const event of stream) ledger.applyAll(adapter.push(event));
+```
+
+- `AnthropicStreamAdapter`: Messages stream events. Each content block is an item at its `index`; text, thinking and tool input JSON deltas become text.
+- `OpenAIResponsesAdapter`: Responses stream events. Each output item is an item at its `output_index`. A `sequence_number` already seen is dropped as a replay, and a `sequence_number` that skips ahead throws `invalidEvent`, because deltas cannot be numbered per item across an event that never arrived. `lastSequenceNumber` is the value to resume from.
+
+Neither provider sends a per item sequence, so the adapters count deltas as they arrive. The Anthropic stream has no sequence number at all, so a lost event there cannot be detected by the adapter.
+
 ## Known limitations
 
 **The protocol has to cooperate.** This module needs a per item sequence number on every delta and a watermark on every snapshot item. If your server emits neither, no client side algorithm recovers the information, and the errors here will tell you so on the first reconnect rather than producing quietly wrong text. That is the intended outcome, but it is a server change, not a drop in fix.
@@ -125,7 +142,7 @@ Each of these throws a `LedgerError` with a `code`, rather than picking a plausi
 
 ```bash
 npm install
-npm test   # 90 tests: reconnect replay, snapshot merge, gaps, ordering, malformed events
+npm test   # 96 tests: reconnect replay, snapshot merge, gaps, ordering, malformed events, provider adapters
 ```
 
 The suite includes the id based client and the timestamp sorting client described above, and asserts on the exact wrong output each of them produces.
